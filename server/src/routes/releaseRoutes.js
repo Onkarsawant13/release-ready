@@ -18,6 +18,12 @@ function serializeCheck(check) {
   };
 }
 
+// --- GET /api/releases ---
+router.get('/', async (req, res) => {
+  const releases = await Release.find().sort({ _id: 1 });
+  res.json(releases);
+});
+
 // --- POST /api/releases ---
 router.post('/', async (req, res) => {
   const { name, targetDate } = req.body;
@@ -53,6 +59,51 @@ router.post('/', async (req, res) => {
     targetDate: release.targetDate,
     status: release.status,
     checks: release.checks,
+  });
+});
+
+// --- POST /api/releases/:releaseId/ready ---
+router.post('/:releaseId/ready', async (req, res) => {
+  const { releaseId } = req.params;
+
+  if (!isObjectId(releaseId)) {
+    return res.status(400).json({ error: 'releaseId must be a valid ObjectId' });
+  }
+
+  const release = await Release.findOneAndUpdate(
+    {
+      _id: releaseId,
+      status: 'DRAFT',
+      $and: [
+        { checks: { $elemMatch: { required: true } } },
+        {
+          checks: {
+            $not: { $elemMatch: { required: true, status: { $ne: 'PASSED' } } },
+          },
+        },
+      ],
+    },
+    { $set: { status: 'READY' } },
+    { new: true, runValidators: true },
+  );
+
+  if (release) {
+    return res.json(release);
+  }
+
+  const existingRelease = await Release.findById(releaseId);
+  if (!existingRelease) {
+    return res.status(404).json({ error: `Release not found for id "${releaseId}"` });
+  }
+  if (existingRelease.status !== 'DRAFT') {
+    return res.status(409).json({ error: 'Only DRAFT releases can be marked READY' });
+  }
+  if (!existingRelease.checks.some((check) => check.required)) {
+    return res.status(409).json({ error: 'At least one required check is needed to mark a release READY' });
+  }
+
+  return res.status(409).json({
+    error: 'All required checks must be PASSED to mark a release READY',
   });
 });
 

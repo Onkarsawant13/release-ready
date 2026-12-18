@@ -112,6 +112,86 @@ describe('GET /api/releases/:releaseId', () => {
   });
 });
 
+describe('GET /api/releases', () => {
+  test('lists releases', async () => {
+    const release = await createRelease();
+    const response = await api.get('/api/releases');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toHaveLength(1);
+    expect(response.body[0]).toMatchObject({
+      id: release.id,
+      name: 'v1.2.0',
+      status: 'DRAFT',
+    });
+  });
+});
+
+describe('POST /api/releases/:releaseId/ready', () => {
+  test('rejects a malformed release ID', async () => {
+    const response = await api.post('/api/releases/not-a-valid-id/ready');
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toMatch(/valid ObjectId/);
+  });
+
+  test('returns 404 when the release does not exist', async () => {
+    const releaseId = new mongoose.Types.ObjectId().toString();
+    const response = await api.post(`/api/releases/${releaseId}/ready`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toMatch(/not found/i);
+  });
+
+  test('rejects readiness when there are no required checks without changing the release', async () => {
+    const release = await createRelease();
+    const response = await api.post(`/api/releases/${release.id}/ready`);
+    const unchangedRelease = await Release.findById(release.id);
+
+    expect(response.status).toBe(409);
+    expect(response.body.error).toMatch(/at least one required check/i);
+    expect(unchangedRelease.status).toBe('DRAFT');
+  });
+
+  test.each(['PENDING', 'FAILED'])(
+    'rejects readiness when a required check is %s without changing the release',
+    async (status) => {
+      const release = await createRelease();
+      const checkResponse = await api.post(`/api/releases/${release.id}/checks`)
+        .send({ title: 'Build passes', required: true });
+      if (status === 'FAILED') {
+        await api.patch(`/api/releases/${release.id}/checks/${checkResponse.body.id}`)
+          .send({ status });
+      }
+
+      const response = await api.post(`/api/releases/${release.id}/ready`);
+      const unchangedRelease = await Release.findById(release.id);
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toMatch(/all required checks must be PASSED/i);
+      expect(unchangedRelease.status).toBe('DRAFT');
+      expect(unchangedRelease.checks[0].status).toBe(status);
+    },
+  );
+
+  test('marks READY when required checks passed despite a pending optional check', async () => {
+    const release = await createRelease();
+    const requiredCheck = await api.post(`/api/releases/${release.id}/checks`)
+      .send({ title: 'Build passes', required: true });
+    const optionalCheck = await api.post(`/api/releases/${release.id}/checks`)
+      .send({ title: 'Optional review' });
+    await api.patch(`/api/releases/${release.id}/checks/${requiredCheck.body.id}`)
+      .send({ status: 'PASSED' });
+
+    const response = await api.post(`/api/releases/${release.id}/ready`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe('READY');
+    expect(response.body.checks.find((check) => check._id === optionalCheck.body.id).status)
+      .toBe('PENDING');
+  });
+});
+
 describe('POST /api/releases/:releaseId/checks', () => {
   test('creates a PENDING check', async () => {
     const release = await createRelease();
