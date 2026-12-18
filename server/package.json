@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "ReleaseReady Express API server",
   "main": "src/index.js",
-  "type": "module",
+  "type": "commonjs",
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
